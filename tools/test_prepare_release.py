@@ -1120,12 +1120,45 @@ class ReleaseDateStamp(unittest.TestCase):
         self.assertEqual(json.loads((self.root / 'info.json').read_text())['version'], '0.6.0')
 
     def test_real_changelog_history_still_passes_note_validation(self):
-        from release_metadata import validate_notes
+        from release_metadata import _newest_version, validate_notes
         root = Path(__file__).resolve().parents[1]
         text = (root / 'changelog.txt').read_text()
-        version = json.loads((root / 'info.json').read_text())['version']
-        validate_notes(text, version)
-        self.assertIn('Date: 2026.11.04\n', text)
+        # Pending section version and date change on a release-branch refresh.
+        # Lint against the changelog top, not info.json.
+        validate_notes(text, _newest_version(text))
+        self.assertIn('Date: 2026.02.13\n', text)
+        self.assertIn('Date: 2025.04.13\n', text)
+        self.assertIn('TheKingJo: upscaled sprites', text)
+
+    def test_history_validation_survives_release_branch_refresh(self):
+        import re
+        from release_metadata import _newest_version, _section_slice, validate_notes
+        root = Path(__file__).resolve().parents[1]
+        text = (root / 'changelog.txt').read_text()
+        head, older = _section_slice(text)
+        refreshed_head = re.sub(r'(?m)^Date:[^\r\n]*', 'Date: 2031-02-03', head, count=1)
+        self.assertNotEqual(refreshed_head, head)
+        refreshed = refreshed_head + older
+        validate_notes(refreshed, _newest_version(refreshed))
+        changelog_version = _newest_version(text)
+        bumped = '.'.join(
+            str(int(part) + (index == 2)) for index, part in enumerate(changelog_version.split('.')))
+        with self.assertRaisesRegex(ValueError, 'Changelog top version does not match'):
+            validate_notes(text, bumped)
+        validate_notes(text, changelog_version)
+
+    def test_real_history_check_ignores_interim_info_json_version(self):
+        from release_metadata import _newest_version, validate_notes
+        root = Path(__file__).resolve().parents[1]
+        text = (root / 'changelog.txt').read_text()
+        changelog_version = _newest_version(text)
+        info = json.loads((root / 'info.json').read_text())
+        info['version'] = '.'.join(
+            str(int(part) + (index == 2)) for index, part in enumerate(changelog_version.split('.')))
+        self.assertNotEqual(info['version'], changelog_version)
+        with self.assertRaisesRegex(ValueError, 'Changelog top version does not match'):
+            validate_notes(text, info['version'])
+        validate_notes(text, _newest_version(text))
         self.assertIn('Date: 2026.02.13\n', text)
         self.assertIn('Date: 2025.04.13\n', text)
 
