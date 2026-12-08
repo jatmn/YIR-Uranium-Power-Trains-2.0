@@ -1841,6 +1841,21 @@ class ReleaseDateStamp(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(_git_metadata_present(lonely))
 
+    def test_notes_from_finalization_skips_tag_check_without_git(self):
+        published = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
+                     '    - Published.\n' + self.history)
+        (self.root / 'changelog.txt').write_text(published)
+        source = self.note_source('  Bugfixes:\n    - Added.\n')
+        (source / 'changelog.txt').write_text(published)
+        (source / 'info.json').write_text((self.root / 'info.json').read_text())
+        with patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}, clear=False):
+            with patch('release_metadata.shutil.which', return_value=None):
+                with patch('release_metadata._git_metadata_on_path', return_value=True):
+                    finalize(self.root, source=source)
+        written = (self.root / 'changelog.txt').read_text()
+        self.assertIn('    - Added.\n', written)
+        self.assertIn('Date:', written)
+
     def test_explicit_date_restamp_requires_git_when_git_dir_is_set(self):
         self.write_release('0.1.1', info_date='2026-11-04')
         text = (SEPARATOR + 'Version: 0.1.1\nDate: 2026-11-04\n  Info:\n'
@@ -1902,17 +1917,23 @@ class ReleaseDateStamp(unittest.TestCase):
             _git(self.root, 'ls-remote', '--exit-code', 'origin', 'refs/tags/v0.0.1', timeout=30)
             self.assertEqual(run.call_args.kwargs['timeout'], 30)
     def test_origin_tag_lookup_timeout_is_controlled(self):
-        from release_metadata import _GitRun, _assert_date_may_restamp, _git
+        from release_metadata import _GIT_REMOTE_TIMEOUT, _assert_date_may_restamp
         self._git_commit()
-        with patch('release_metadata._git') as git_mock:
-            def side_effect(root, *args, timeout=None):
-                if args[:2] == ('ls-remote', '--exit-code'):
-                    return _GitRun((), 124, '', 'timed out')
-                return _git(root, *args, timeout=timeout)
-            git_mock.side_effect = side_effect
+        timeouts = []
+
+        real_run = subprocess.run
+
+        def run_side_effect(cmd, **kwargs):
+            if cmd[:4] == ('git', 'ls-remote', '--exit-code', 'origin'):
+                timeouts.append(kwargs.get('timeout'))
+                raise subprocess.TimeoutExpired(cmd, kwargs.get('timeout'))
+            return real_run(cmd, **kwargs)
+
+        with patch('release_metadata.subprocess.run', side_effect=run_side_effect):
             with patch('release_metadata._origin_configured', return_value=True):
                 with self.assertRaisesRegex(ValueError, 'Could not check origin for release tag'):
                     _assert_date_may_restamp(self.root, '9.9.9')
+        self.assertEqual(timeouts, [_GIT_REMOTE_TIMEOUT])
     def test_release_tag_honors_top_level_include_component_in_tag(self):
         config = {
             'include-component-in-tag': True,

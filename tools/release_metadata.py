@@ -911,7 +911,9 @@ def _assert_date_may_restamp(root, version, *, require_git=True):
         if inside.returncode != 0 or inside.stdout.strip() != 'true':
             return
     elif shutil.which('git') is None:
-        raise ValueError('git is required for a local --date restamp')
+        if require_git:
+            raise ValueError('git is required for a local --date restamp')
+        return
     inside = _git(root, 'rev-parse', '--is-inside-work-tree')
     in_tree = inside.returncode == 0 and inside.stdout.strip() == 'true'
     if not in_tree:
